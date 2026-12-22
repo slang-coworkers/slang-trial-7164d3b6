@@ -11623,6 +11623,62 @@ void SemanticsDeclBasesVisitor::visitEnumDecl(EnumDecl* decl)
     }
 }
 
+// Whether an implicitly derived enum tag value can be represented
+// in the given tag type.
+//
+// The tag values are tracked in a 64-bit counter, so a value that has
+// already wrapped around that counter's domain cannot be represented in
+// any tag type: `valueWrappedPastInt64` marks a wrap past the maximum of
+// the signed domain, `valueWrappedPastUInt64` one past the maximum of
+// the unsigned domain. Only the unsigned 64-bit tag types can still
+// represent a value after the former, and nothing after the latter.
+//
+// An invalid tag type (one that isn't a built-in integer or `bool` type)
+// is reported by `validateEnumTagType`, so we treat it as in range here
+// to avoid cascading diagnostics.
+static bool _isEnumTagValueInRangeOfType(
+    Type* tagType,
+    IntegerLiteralValue value,
+    bool valueWrappedPastInt64,
+    bool valueWrappedPastUInt64)
+{
+    auto basicType = as<BasicExpressionType>(unwrapModifiedType(tagType));
+    if (!basicType)
+        return true;
+
+    switch (basicType->getBaseType())
+    {
+    case BaseType::Bool:
+        return value == 0 || value == 1;
+    case BaseType::Char:
+        return value >= std::numeric_limits<int8_t>::min() &&
+               value <= std::numeric_limits<int8_t>::max();
+    case BaseType::Int8:
+        return value >= std::numeric_limits<int8_t>::min() &&
+               value <= std::numeric_limits<int8_t>::max();
+    case BaseType::Int16:
+        return value >= std::numeric_limits<int16_t>::min() &&
+               value <= std::numeric_limits<int16_t>::max();
+    case BaseType::Int:
+        return value >= std::numeric_limits<int32_t>::min() &&
+               value <= std::numeric_limits<int32_t>::max();
+    case BaseType::Int64:
+    case BaseType::IntPtr:
+        return !valueWrappedPastInt64;
+    case BaseType::UInt8:
+        return value >= 0 && value <= std::numeric_limits<uint8_t>::max();
+    case BaseType::UInt16:
+        return value >= 0 && value <= std::numeric_limits<uint16_t>::max();
+    case BaseType::UInt:
+        return value >= 0 && value <= std::numeric_limits<uint32_t>::max();
+    case BaseType::UInt64:
+    case BaseType::UIntPtr:
+        return !valueWrappedPastUInt64;
+    default:
+        return true;
+    }
+}
+
 void SemanticsDeclBodyVisitor::visitEnumDecl(EnumDecl* decl)
 {
     SLANG_OUTER_SCOPE_CONTEXT_DECL_RAII(this, decl);
@@ -11656,6 +11712,11 @@ void SemanticsDeclBodyVisitor::visitEnumDecl(EnumDecl* decl)
     // For any enum case that didn't provide an explicit
     // tag value, derived an appropriate tag value.
     IntegerLiteralValue defaultTag = isEnumFlags ? 1 : 0;
+    // Whether the running tag value has already wrapped past the maximum
+    // of the signed or the unsigned 64-bit counter domain. Only tag types
+    // wider than the wrapped domain can still represent such a value.
+    bool defaultTagWrappedPastInt64 = false;
+    bool defaultTagWrappedPastUInt64 = false;
     for (auto caseDecl : decl->getMembersOfType<EnumCaseDecl>())
     {
         if (auto explicitTagValExpr = caseDecl->tagExpr)
@@ -11672,6 +11733,8 @@ void SemanticsDeclBodyVisitor::visitEnumDecl(EnumDecl* decl)
                 if (auto constIntVal = as<ConstantIntVal>(explicitTagVal))
                 {
                     defaultTag = constIntVal->getValue();
+                    defaultTagWrappedPastInt64 = false;
+                    defaultTagWrappedPastUInt64 = false;
                 }
                 else
                 {
@@ -11692,6 +11755,15 @@ void SemanticsDeclBodyVisitor::visitEnumDecl(EnumDecl* decl)
         {
             // This tag has no initializer, so it should use
             // the default tag value we are tracking.
+            if (!_isEnumTagValueInRangeOfType(
+                    tagType,
+                    defaultTag,
+                    defaultTagWrappedPastInt64,
+                    defaultTagWrappedPastUInt64))
+            {
+                getSink()->diagnose(
+                    Diagnostics::ImplicitEnumTagValueOutOfRange{.type = tagType, .decl = caseDecl});
+            }
             IntegerLiteralExpr* tagValExpr = m_astBuilder->create<IntegerLiteralExpr>();
             tagValExpr->loc = caseDecl->loc;
             tagValExpr->type = QualType(tagType);
@@ -11704,13 +11776,31 @@ void SemanticsDeclBodyVisitor::visitEnumDecl(EnumDecl* decl)
         // for the most recent case.
         //
         if (!isEnumFlags)
-            defaultTag++;
+        {
+            // Advance with unsigned arithmetic so the counter wraps
+            // around instead of overflowing (which would be undefined).
+            if (defaultTag == std::numeric_limits<IntegerLiteralValue>::max())
+                defaultTagWrappedPastInt64 = true;
+            if ((uint64_t)defaultTag == std::numeric_limits<uint64_t>::max())
+                defaultTagWrappedPastUInt64 = true;
+            defaultTag = (IntegerLiteralValue)((uint64_t)defaultTag + 1);
+        }
         else
         {
             if (defaultTag == 0)
                 defaultTag = 1;
             else
-                defaultTag <<= 1;
+            {
+                // Doubling leaves the signed domain from a value beyond half
+                // of it in either direction, and the unsigned 64-bit domain
+                // only from at least half of it.
+                if (defaultTag > std::numeric_limits<IntegerLiteralValue>::max() >> 1 ||
+                    defaultTag < std::numeric_limits<IntegerLiteralValue>::min() / 2)
+                    defaultTagWrappedPastInt64 = true;
+                if ((uint64_t)defaultTag >= (uint64_t)1 << 63)
+                    defaultTagWrappedPastUInt64 = true;
+                defaultTag = (IntegerLiteralValue)((uint64_t)defaultTag << 1);
+            }
         }
     }
 }

@@ -2835,6 +2835,17 @@ err(
     span { loc = "expr:Expr", message = "unexpected form for 'enum' tag value expression" }
 )
 
+warning(
+    "implicit-enum-tag-value-out-of-range",
+    32006,
+    "the implicitly-defined tag value of enum case '~decl:Decl' is outside the range of the enum's tag type '~type:Type' and wraps around",
+    span
+    {
+        loc = "decl:Decl",
+        message = "the implicitly-defined tag value of enum case '~decl:Decl' is outside the range of the enum's tag type '~type:Type' and wraps around"
+    }
+)
+
 -- 303xx: interfaces and associated types
 
 err(
