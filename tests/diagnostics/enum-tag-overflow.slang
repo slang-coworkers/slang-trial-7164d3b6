@@ -77,10 +77,26 @@ enum BigUInt64 : uint64_t
 }
 
 // Doubling a negative explicit tag stays in range for a signed tag type.
-[Flags]
-enum NegativeFlags : int64_t
+[Flags] enum NegativeFlags : int64_t
 {
     G1 = -1,
     G2, // -2
 //CHECK-NOT: implicitly-defined tag value of enum case 'G2'
 }
+
+// Doubling a value below -2^62 wraps past the signed domain...
+[Flags] enum DoublingBelowHalf : int64_t
+{
+    D1 = -9223372036854775807LL, // INT64_MIN + 1
+    D2,
+//CHECK: implicitly-defined tag value of enum case 'D2' is outside the range of the enum's tag type 'int64_t'
+}
+
+// ...while doubling exactly -2^62 lands on INT64_MIN and stays in range.
+[Flags] enum DoublingExactHalf : int64_t
+{
+    X1 = -4611686018427387904LL, // -2^62
+    X2, // INT64_MIN
+//CHECK-NOT: implicitly-defined tag value of enum case 'X2'
+}
+
