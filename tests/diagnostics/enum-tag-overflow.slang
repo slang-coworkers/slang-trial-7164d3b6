@@ -14,7 +14,8 @@ enum Normal
     N2 = 5,
     N3,
 }
-//CHECK-NOT: implicit enum tag value
+// The test runs in exhaustive mode, so any warning on the enums below
+// (or on the in-range cases marked here) fails it.
 
 // The reported case: the implicit value of `Value2` is INT32_MAX + 1,
 // which does not fit the default `int` tag type.
@@ -35,8 +36,7 @@ enum WrapThenRecover
     W3,
 //CHECK: implicitly-defined tag value of enum case 'W3' is outside the range of the enum's tag type 'int'
     W4 = 5,
-    W5,
-//CHECK-NOT: implicitly-defined tag value of enum case 'W5'
+    W5, // in range: the explicit tag re-established the sequence
 }
 
 // The same wrap on an unsigned tag type.
@@ -70,7 +70,6 @@ enum BigUInt64 : uint64_t
 {
     B1 = 0x7FFFFFFFFFFFFFFF, // INT64_MAX
     B2, // 0x8000000000000000, still in range for uint64_t
-//CHECK-NOT: implicitly-defined tag value of enum case 'B2'
     B3 = 0xFFFFFFFFFFFFFFFFULL, // UINT64_MAX
     B4,
 //CHECK: implicitly-defined tag value of enum case 'B4' is outside the range of the enum's tag type 'uint64_t'
@@ -80,8 +79,7 @@ enum BigUInt64 : uint64_t
 [Flags] enum NegativeFlags : int64_t
 {
     G1 = -1,
-    G2, // -2
-//CHECK-NOT: implicitly-defined tag value of enum case 'G2'
+    G2, // -2, in range for the signed tag type
 }
 
 // Doubling a value below -2^62 wraps past the signed domain...
@@ -96,7 +94,6 @@ enum BigUInt64 : uint64_t
 [Flags] enum DoublingExactHalf : int64_t
 {
     X1 = -4611686018427387904LL, // -2^62
-    X2, // INT64_MIN
-//CHECK-NOT: implicitly-defined tag value of enum case 'X2'
+    X2, // INT64_MIN, in range
 }
 
